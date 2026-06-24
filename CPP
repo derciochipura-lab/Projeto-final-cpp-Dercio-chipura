@@ -1,0 +1,600 @@
+#include <iostream>
+#include <fstream>
+#include <cstring>
+#include <ctime>
+
+using namespace std;
+
+// ============================================================
+//  CONSTANTES
+// ============================================================
+const int MAX_CLIENTES  = 1000;
+const int MAX_HIST      = 20;
+const int LIMITE_DIAS   = 30;
+const char FICHEIRO[]    = "ginasio.dat";
+const char FICHEIRO_ID[] = "ginasio_id.dat";
+
+// ============================================================
+//  ESTRUTURAS
+// ============================================================
+struct DataSimples {
+    int dia, mes, ano;
+};
+
+struct Pagamento {
+    DataSimples data;
+    double valor;
+    char descricao[50];
+};
+
+struct Cliente {
+    int    numero;           // ID gerado automaticamente
+    char   nome[60];
+    char   sexo;             // M ou F
+    int    idade;
+    char   telefone[20];
+    char   email[60];
+    char   morada[100];      // bairro / rua
+    char   cidade[50];
+    int    tipoPlano;        // 1=Mensal 2=Trimestral 3=Anual
+    double valorPlano;
+    int    statusPago;       // 0=Em_Atraso 1=Pago
+    double divida;
+    DataSimples dataInscricao;
+    DataSimples dataVencimento;
+    Pagamento   historico[MAX_HIST];
+    int    totalPagamentos;
+};
+
+// ============================================================
+//  PRÓXIMO ID — guardado num ficheiro separado
+// ============================================================
+int carregarProximoId() {
+    ifstream f(FICHEIRO_ID, ios::binary);
+    if (!f) return 1;
+    int id = 1;
+    f.read((char*)&id, sizeof(int));
+    return id;
+}
+
+void salvarProximoId(int id) {
+    ofstream f(FICHEIRO_ID, ios::binary);
+    f.write((char*)&id, sizeof(int));
+}
+
+// ============================================================
+//  PERSISTÊNCIA PRINCIPAL
+// ============================================================
+void salvarDados(Cliente clientes[], int total) {
+    ofstream f(FICHEIRO, ios::binary);
+    if (!f) { cout << "\n[ERRO] Nao foi possivel guardar os dados!\n"; return; }
+    f.write((char*)&total, sizeof(int));
+    f.write((char*)clientes, sizeof(Cliente) * total);
+    f.close();
+}
+
+int carregarDados(Cliente clientes[]) {
+    ifstream f(FICHEIRO, ios::binary);
+    if (!f) return 0;
+    int total = 0;
+    f.read((char*)&total, sizeof(int));
+    f.read((char*)clientes, sizeof(Cliente) * total);
+    f.close();
+    return total;
+}
+
+// ============================================================
+//  DATA E TEMPO
+// ============================================================
+DataSimples dataHoje() {
+    time_t t = time(0);
+    struct tm* tm = localtime(&t);
+    DataSimples d;
+    d.dia = tm->tm_mday;
+    d.mes = tm->tm_mon + 1;
+    d.ano = tm->tm_year + 1900;
+    return d;
+}
+
+void imprimirData(DataSimples d) {
+    if (d.dia < 10) cout << "0";
+    cout << d.dia << "/";
+    if (d.mes < 10) cout << "0";
+    cout << d.mes << "/" << d.ano;
+}
+
+int diasDeAtraso(DataSimples venc) {
+    DataSimples hoje = dataHoje();
+    long h = (long)hoje.ano * 365 + hoje.mes * 30 + hoje.dia;
+    long v = (long)venc.ano * 365 + venc.mes * 30 + venc.dia;
+    return (int)(h - v);
+}
+
+DataSimples adicionarMeses(DataSimples d, int meses) {
+    d.mes += meses;
+    while (d.mes > 12) { d.mes -= 12; d.ano++; }
+    return d;
+}
+
+// ============================================================
+//  UTILITÁRIOS
+// ============================================================
+char minuscula(char c) {
+    if (c >= 'A' && c <= 'Z') return c + 32;
+    return c;
+}
+
+int contemTexto(const char* str, const char* sub) {
+    int ls = (int)strlen(str), lp = (int)strlen(sub);
+    if (lp > ls) return 0;
+    for (int i = 0; i <= ls - lp; i++) {
+        int ok = 1;
+        for (int j = 0; j < lp; j++)
+            if (minuscula(str[i+j]) != minuscula(sub[j])) { ok = 0; break; }
+        if (ok) return 1;
+    }
+    return 0;
+}
+
+void nomePlano(int tipo, char* buf) {
+    if      (tipo == 1) strcpy(buf, "Mensal");
+    else if (tipo == 2) strcpy(buf, "Trimestral");
+    else                strcpy(buf, "Anual");
+}
+
+void imprimirStatus(Cliente& c) {
+    int atraso = diasDeAtraso(c.dataVencimento);
+    if      (c.statusPago == 1)     cout << "Pago";
+    else if (atraso <= 0)           cout << "Em_Dia";
+    else if (atraso <= LIMITE_DIAS) cout << "Atrasado(" << atraso << " dias)";
+    else                            cout << "INADIMPLENTE(" << atraso << " dias)";
+}
+
+void imprimirFichaCompleta(Cliente& c) {
+    char plano[15]; nomePlano(c.tipoPlano, plano);
+    cout << "\n==================================================\n";
+    cout << "  FICHA DO CLIENTE\n";
+    cout << "==================================================\n";
+    cout << "Numero (ID)  : " << c.numero    << "\n";
+    cout << "Nome         : " << c.nome      << "\n";
+    cout << "Sexo         : " << c.sexo      << "\n";
+    cout << "Idade        : " << c.idade     << " anos\n";
+    cout << "Telefone     : " << c.telefone  << "\n";
+    cout << "Email        : " << c.email     << "\n";
+    cout << "Morada       : " << c.morada    << "\n";
+    cout << "Cidade       : " << c.cidade    << "\n";
+    cout << "--------------------------------------------------\n";
+    cout << "Plano        : " << plano << "  (MT " << c.valorPlano << ")\n";
+    cout << "Inscricao    : "; imprimirData(c.dataInscricao);  cout << "\n";
+    cout << "Vencimento   : "; imprimirData(c.dataVencimento); cout << "\n";
+    cout << "Divida       : MT " << c.divida << "\n";
+    cout << "Status       : "; imprimirStatus(c); cout << "\n";
+    if (c.totalPagamentos > 0) {
+        cout << "--------------------------------------------------\n";
+        cout << "Historico de Pagamentos:\n";
+        for (int i = 0; i < c.totalPagamentos; i++) {
+            cout << "  ["; imprimirData(c.historico[i].data); cout << "]";
+            cout << "  MT " << c.historico[i].valor;
+            cout << "  (" << c.historico[i].descricao << ")\n";
+        }
+    }
+    cout << "==================================================\n";
+}
+
+// ============================================================
+//  MAIN
+// ============================================================
+int main() {
+    Cliente clientes[MAX_CLIENTES];
+    int totalClientes = 0;
+    int proximoId     = 1;
+    int opcao;
+
+    // Carregar dados e próximo ID ao iniciar
+    totalClientes = carregarDados(clientes);
+    proximoId     = carregarProximoId();
+
+    cout << "\n==================================================\n";
+    cout << "      BEM-VINDO AO SISTEMA DO GINASIO\n";
+    cout << "==================================================\n";
+    if (totalClientes > 0)
+        cout << totalClientes << " cliente(s) carregado(s) com sucesso.\n";
+    else
+        cout << "Nenhum registo anterior. A comecar do zero.\n";
+
+    do {
+        cout << "\n==================================================\n";
+        cout << "         SISTEMA DE GESTAO DE GINASIO\n";
+        cout << "==================================================\n";
+        cout << "1.  Cadastrar Novo Cliente\n";
+        cout << "2.  Ver Lista de Todos os Clientes\n";
+        cout << "3.  Buscar Cliente por Numero\n";
+        cout << "4.  Buscar Cliente por Nome\n";
+        cout << "5.  Verificar Situacao Financeira\n";
+        cout << "6.  Registar Pagamento\n";
+        cout << "7.  Relatorio Financeiro Geral\n";
+        cout << "8.  Remover Cliente Manualmente\n";
+        cout << "9.  Remover Inadimplentes Automaticamente\n";
+        cout << "10. Renovar Plano de Cliente\n";
+        cout << "11. Editar Dados de Cliente\n";
+        cout << "0.  Sair\n";
+        cout << "==================================================\n";
+        cout << "Opcao: ";
+        
+        if (!(cin >> opcao)) {
+            cin.clear();
+            cin.ignore(10000, '\n');
+            continue;
+        }
+
+        // -------------------------------------------------------
+        // 1. CADASTRAR CLIENTE
+        // -------------------------------------------------------
+        if (opcao == 1) {
+            if (totalClientes >= MAX_CLIENTES) {
+                cout << "\nErro: Sistema cheio (max " << MAX_CLIENTES << " clientes)!\n";
+            } else {
+                Cliente novo;
+                novo.totalPagamentos = 0;
+                novo.divida          = 0;
+
+                novo.numero = proximoId;
+
+                cout << "\n--- CADASTRAR NOVO CLIENTE ---\n";
+                cout << "(O numero de cliente sera atribuido automaticamente: " << novo.numero << ")\n\n";
+
+                cin.ignore(10000, '\n');
+
+                cout << "Nome completo: ";
+                cin.getline(novo.nome, 60);
+
+                cout << "Sexo (M/F): ";
+                cin >> novo.sexo;
+                novo.sexo = (novo.sexo == 'm') ? 'M' : (novo.sexo == 'f') ? 'F' : novo.sexo;
+
+                cout << "Idade: ";
+                cin >> novo.idade;
+                cin.ignore();
+
+                cout << "Telefone: ";
+                cin.getline(novo.telefone, 20);
+
+                cout << "Email (ou Nao tem): ";
+                cin.getline(novo.email, 60);
+
+                cout << "Morada/Bairro: ";
+                cin.getline(novo.morada, 100);
+
+                cout << "Cidade: ";
+                cin.getline(novo.cidade, 50);
+
+                cout << "\nPlano disponivel:\n";
+                cout << "  1. Mensal      (MT 1.500)\n";
+                cout << "  2. Trimestral  (MT 4.000)\n";
+                cout << "  3. Anual       (MT 14.000)\n";
+                cout << "Escolha o plano: ";
+                cin >> novo.tipoPlano;
+
+                if      (novo.tipoPlano == 1) { novo.valorPlano = 1500.0; }
+                else if (novo.tipoPlano == 2) { novo.valorPlano = 4000.0; }
+                else { novo.tipoPlano = 3;      novo.valorPlano = 14000.0; }
+
+                int meses = (novo.tipoPlano == 1) ? 1 : (novo.tipoPlano == 2) ? 3 : 12;
+
+                novo.statusPago      = 0;
+                novo.divida          = novo.valorPlano;
+                novo.dataInscricao   = dataHoje();
+                novo.dataVencimento  = adicionarMeses(novo.dataInscricao, meses);
+
+                clientes[totalClientes++] = novo;
+
+                proximoId++;
+                salvarProximoId(proximoId);
+                salvarDados(clientes, totalClientes);
+
+                cout << "\n? Cliente cadastrado com sucesso!\n";
+                cout << "  Numero de Cliente : " << novo.numero << "\n";
+                cout << "  Nome              : " << novo.nome   << "\n";
+                char plano[15]; nomePlano(novo.tipoPlano, plano);
+                cout << "  Plano             : " << plano << " (MT " << novo.valorPlano << ")\n";
+                cout << "  Vencimento        : "; imprimirData(novo.dataVencimento); cout << "\n";
+                cout << "  (Guarda o numero " << novo.numero << " para pagamentos futuros)\n";
+            }
+        }
+
+        // -------------------------------------------------------
+        // 2. LISTAR TODOS
+        // -------------------------------------------------------
+        else if (opcao == 2) {
+            if (totalClientes == 0) { cout << "\nNenhum cliente registado.\n"; }
+            else {
+                cout << "\n--- LISTA DE CLIENTES (" << totalClientes << " registos) ---\n";
+                cout << "Nº   | Nome                | Tel          | Cidade       | Plano       | Divida    | Status\n";
+                cout << "-----+---------------------+--------------+--------------+-------------+-----------+------------------\n";
+                for (int i = 0; i < totalClientes; i++) {
+                    char plano[15]; nomePlano(clientes[i].tipoPlano, plano);
+                    cout.width(4);  cout << left << clientes[i].numero   << " | ";
+                    cout.width(19); cout << left << clientes[i].nome     << " | ";
+                    cout.width(12); cout << left << clientes[i].telefone << " | ";
+                    cout.width(12); cout << left << clientes[i].cidade   << " | ";
+                    cout.width(11); cout << left << plano              << " | ";
+                    cout << "MT "; cout.width(7); cout << left << clientes[i].divida << " | ";
+                    imprimirStatus(clientes[i]);
+                    cout << "\n";
+                }
+            }
+        }
+
+        // -------------------------------------------------------
+        // 3. BUSCAR POR NÚMERO
+        // -------------------------------------------------------
+        else if (opcao == 3) {
+            int num; cout << "\nNumero do cliente: "; cin >> num;
+            bool achou = false;
+            for (int i = 0; i < totalClientes; i++) {
+                if (clientes[i].numero == num) {
+                    imprimirFichaCompleta(clientes[i]);
+                    achou = true; break;
+                }
+            }
+            if (!achou) cout << "\nCliente nao encontrado.\n";
+        }
+
+        // -------------------------------------------------------
+        // 4. BUSCAR POR NOME
+        // -------------------------------------------------------
+        else if (opcao == 4) {
+            char busca[60]; 
+            cin.ignore(10000, '\n');
+            cout << "\nParte do nome: "; 
+            cin.getline(busca, 60);
+            int n = 0;
+            for (int i = 0; i < totalClientes; i++) {
+                if (contemTexto(clientes[i].nome, busca)) {
+                    imprimirFichaCompleta(clientes[i]); n++;
+                }
+            }
+            if (n == 0) cout << "\nNenhum cliente encontrado.\n";
+            else cout << "\n" << n << " resultado(s) encontrado(s).\n";
+        }
+
+        // -------------------------------------------------------
+        // 5. SITUAÇÃO FINANCEIRA
+        // -------------------------------------------------------
+        else if (opcao == 5) {
+            int num; cout << "\nNumero do cliente: "; cin >> num;
+            bool achou = false;
+            for (int i = 0; i < totalClientes; i++) {
+                if (clientes[i].numero == num) {
+                    achou = true;
+                    int atraso = diasDeAtraso(clientes[i].dataVencimento);
+                    cout << "\n--- SITUACAO FINANCEIRA ---\n";
+                    cout << "Cliente    : " << clientes[i].nome << " (ID " << clientes[i].numero << ")\n";
+                    cout << "Telefone   : " << clientes[i].telefone << "\n";
+                    cout << "Divida     : MT " << clientes[i].divida << "\n";
+                    cout << "Vencimento : "; imprimirData(clientes[i].dataVencimento); cout << "\n";
+                    if (atraso > 0)
+                        cout << "Em atraso  : " << atraso << " dia(s)\n";
+                    else
+                        cout << "Faltam     : " << -atraso << " dia(s) para vencer\n";
+                    cout << "Status     : "; imprimirStatus(clientes[i]); cout << "\n";
+                    if (atraso > LIMITE_DIAS)
+                        cout << "\n[!] ATENCAO: Cliente elegivel para remocao automatica!\n";
+                    break;
+                }
+            }
+            if (!achou) cout << "\nCliente nao encontrado.\n";
+        }
+
+        // -------------------------------------------------------
+        // 6. REGISTAR PAGAMENTO
+        // -------------------------------------------------------
+        else if (opcao == 6) {
+            int num; cout << "\nNumero do cliente: "; cin >> num;
+            bool achou = false;
+            for (int i = 0; i < totalClientes; i++) {
+                if (clientes[i].numero == num) {
+                    achou = true;
+                    cout << "Nome        : " << clientes[i].nome << "\n";
+                    cout << "Divida      : MT " << clientes[i].divida << "\n";
+                    cout << "Valor pago (MT): ";
+                    double valor; cin >> valor;
+                    if (valor <= 0) { cout << "Valor invalido!\n"; break; }
+
+                    if (clientes[i].totalPagamentos < MAX_HIST) {
+                        Pagamento p;
+                        p.data  = dataHoje();
+                        p.valor = valor;
+                        strcpy(p.descricao, (valor >= clientes[i].divida) ? "Integral" : "Parcial");
+                        clientes[i].historico[clientes[i].totalPagamentos++] = p;
+                    }
+
+                    if (valor >= clientes[i].divida) {
+                        double troco = valor - clientes[i].divida;
+                        clientes[i].divida     = 0;
+                        clientes[i].statusPago = 1;
+                        int meses = (clientes[i].tipoPlano==1)?1:(clientes[i].tipoPlano==2)?3:12;
+                        clientes[i].dataVencimento = adicionarMeses(dataHoje(), meses);
+                        cout << "? Pagamento completo!\n";
+                        cout << "  Novo vencimento: "; imprimirData(clientes[i].dataVencimento); cout << "\n";
+                        if (troco > 0) cout << "  Troco: MT " << troco << "\n";
+                    } else {
+                        clientes[i].divida -= valor;
+                        cout << "Pagamento parcial registado.\n";
+                        cout << "Divida restante: MT " << clientes[i].divida << "\n";
+                    }
+
+                    salvarDados(clientes, totalClientes);
+                    break;
+                }
+            }
+            if (!achou) cout << "\nCliente nao encontrado.\n";
+        }
+
+        // -------------------------------------------------------
+        // 7. RELATÓRIO GERAL
+        // -------------------------------------------------------
+        else if (opcao == 7) {
+            double caixa = 0, dividas = 0;
+            int emDia = 0, pagos = 0, atrasados = 0, inadimplentes = 0;
+            for (int i = 0; i < totalClientes; i++) {
+                dividas += clientes[i].divida;
+                int atraso = diasDeAtraso(clientes[i].dataVencimento);
+                if      (clientes[i].statusPago == 1)     pagos++;
+                else if (atraso <= 0)                      emDia++;
+                else if (atraso <= LIMITE_DIAS)          atrasados++;
+                else                                     inadimplentes++;
+                for (int j = 0; j < clientes[i].totalPagamentos; j++)
+                    caixa += clientes[i].historico[j].valor;
+            }
+            DataSimples hoje = dataHoje();
+            cout << "\n==================================================\n";
+            cout << "  RELATORIO FINANCEIRO GERAL\n";
+            cout << "==================================================\n";
+            cout << "Data actual      : "; imprimirData(hoje); cout << "\n";
+            cout << "Total de clientes: " << totalClientes  << "\n";
+            cout << "--------------------------------------------------\n";
+            cout << "Em dia           : " << emDia         << "\n";
+            cout << "Pagos (ciclo)    : " << pagos         << "\n";
+            cout << "Atrasados        : " << atrasados     << "\n";
+            cout << "Inadimplentes    : " << inadimplentes << "\n";
+            cout << "--------------------------------------------------\n";
+            cout << "Total recebido   : MT " << caixa      << "\n";
+            cout << "Total em divida  : MT " << dividas    << "\n";
+            cout << "==================================================\n";
+        }
+
+        // -------------------------------------------------------
+        // 8. REMOVER MANUALMENTE
+        // -------------------------------------------------------
+        else if (opcao == 8) {
+            int num; cout << "\nNumero do cliente a remover: "; cin >> num;
+            bool achou = false;
+            for (int i = 0; i < totalClientes; i++) {
+                if (clientes[i].numero == num) {
+                    achou = true;
+                    cout << "Cliente: " << clientes[i].nome << "\n";
+                    cout << "Confirmar remocao? (1=Sim / 0=Nao): ";
+                    int conf; cin >> conf;
+                    if (conf == 1) {
+                        for (int j = i; j < totalClientes - 1; j++) clientes[j] = clientes[j+1];
+                        totalClientes--;
+                        salvarDados(clientes, totalClientes);
+                        cout << "Cliente removido e dados actualizados.\n";
+                    } else { cout << "Cancelado.\n"; }
+                    break;
+                }
+            }
+            if (!achou) cout << "\nCliente nao encontrado.\n";
+        }
+
+        // -------------------------------------------------------
+        // 9. REMOVER INADIMPLENTES AUTOMATICAMENTE
+        // -------------------------------------------------------
+        else if (opcao == 9) {
+            cout << "\n--- REMOCAO AUTOMATICA ---\n";
+            cout << "Criterio: mais de " << LIMITE_DIAS << " dias sem pagar\n\n";
+            int encontrados = 0;
+            for (int i = 0; i < totalClientes; i++) {
+                int atraso = diasDeAtraso(clientes[i].dataVencimento);
+                if (clientes[i].statusPago == 0 && atraso > LIMITE_DIAS) {
+                    cout << "   Nº" << clientes[i].numero << " | " << clientes[i].nome
+                         << " | " << atraso << " dias | Divida: MT " << clientes[i].divida << "\n";
+                    encontrados++;
+                }
+            }
+            if (encontrados == 0) {
+                cout << "Nenhum cliente elegivel para remocao.\n";
+            } else {
+                cout << "\nRemover estes " << encontrados << " cliente(s)? (1=Sim / 0=Nao): ";
+                int conf; cin >> conf;
+                if (conf == 1) {
+                    int i = 0;
+                    while (i < totalClientes) {
+                        int atraso = diasDeAtraso(clientes[i].dataVencimento);
+                        if (clientes[i].statusPago == 0 && atraso > LIMITE_DIAS) {
+                            for (int j = i; j < totalClientes - 1; j++) clientes[j] = clientes[j+1];
+                            totalClientes--;
+                        } else { i++; }
+                    }
+                    salvarDados(clientes, totalClientes);
+                    cout << encontrados << " cliente(s) removido(s) e dados guardados.\n";
+                } else { cout << "Cancelado.\n"; }
+            }
+        }
+
+        // -------------------------------------------------------
+        // 10. RENOVAR PLANO
+        // -------------------------------------------------------
+        else if (opcao == 10) {
+            int num; cout << "\nNumero do cliente: "; cin >> num;
+            bool achou = false;
+            for (int i = 0; i < totalClientes; i++) {
+                if (clientes[i].numero == num) {
+                    achou = true;
+                    char plano[15]; nomePlano(clientes[i].tipoPlano, plano);
+                    cout << "Plano actual : " << plano << " (MT " << clientes[i].valorPlano << ")\n";
+                    cout << "Novo plano:\n  1. Mensal (MT 1500)\n  2. Trimestral (MT 4000)\n  3. Anual (MT 14000)\nOpcao: ";
+                    int np; cin >> np;
+                    double nv;
+                    if      (np == 1) { nv = 1500.0; }
+                    else if (np == 2) { nv = 4000.0; }
+                    else { np = 3; nv = 14000.0; }
+                    int meses = (np==1)?1:(np==2)?3:12;
+                    clientes[i].tipoPlano      = np;
+                    clientes[i].valorPlano     = nv;
+                    clientes[i].divida         = nv;
+                    clientes[i].statusPago     = 0;
+                    clientes[i].dataVencimento = adicionarMeses(dataHoje(), meses);
+                    salvarDados(clientes, totalClientes);
+                    cout << "Plano renovado! Vencimento: ";
+                    imprimirData(clientes[i].dataVencimento); cout << "\n";
+                    break;
+                }
+            }
+            if (!achou) cout << "\nCliente nao encontrado.\n";
+        }
+
+        // -------------------------------------------------------
+        // 11. EDITAR DADOS
+        // -------------------------------------------------------
+        else if (opcao == 11) {
+            int num; cout << "\nNumero do cliente a editar: "; cin >> num;
+            bool achou = false;
+            for (int i = 0; i < totalClientes; i++) {
+                if (clientes[i].numero == num) {
+                    achou = true;
+                    cout << "O que editar?\n";
+                    cout << "  1. Nome\n  2. Telefone\n  3. Email\n  4. Morada\n  5. Cidade\n  6. Idade\n";
+                    cout << "Opcao: ";
+                    int campo; cin >> campo;
+                    
+                    cin.ignore(10000, '\n');
+                    
+                    if      (campo == 1) { cout << "Novo nome: ";     cin.getline(clientes[i].nome,     60); }
+                    else if (campo == 2) { cout << "Novo telefone: "; cin.getline(clientes[i].telefone, 20); }
+                    else if (campo == 3) { cout << "Novo email: ";    cin.getline(clientes[i].email,    60); }
+                    else if (campo == 4) { cout << "Nova morada: ";   cin.getline(clientes[i].morada,  100); }
+                    else if (campo == 5) { cout << "Nova cidade: ";   cin.getline(clientes[i].cidade,   50); }
+                    else if (campo == 6) { cout << "Nova idade: ";    cin >> clientes[i].idade; }
+                    else { cout << "Campo invalido.\n"; break; }
+                    salvarDados(clientes, totalClientes);
+                    cout << "Dados actualizados e guardados.\n";
+                    break;
+                }
+            }
+            if (!achou) cout << "\nCliente nao encontrado.\n";
+        }
+
+        else if (opcao != 0) {
+            cout << "\nOpcao invalida! Escolha entre 0 e 11.\n";
+        }
+
+    } while (opcao != 0);
+
+    cout << "\n==================================================\n";
+    cout << "  Sistema encerrado. Todos os dados guardados.\n";
+    cout << "  Ficheiro: " << FICHEIRO << "\n";
+    cout << "==================================================\n";
+    return 0;
+}
